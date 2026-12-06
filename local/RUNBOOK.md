@@ -61,6 +61,14 @@
 | `d4223dd2` | `core/timer.go` 接受 `new_active`（`new-active` 也認）；`core/engine.go` `runTimerInNewActiveSession`：等舊 session 閒置 → 建新 session 並鎖住 → 切成 active → 清舊 session 的互動狀態與 agent ID → 在新 session 跑 prompt；cron 仍拒絕這個模式 | context 快滿時 agent 自己排 timer 換新 session 接力，不用老布手動 `/new` |
 | `72aa2834`、`3d4adfac`、`544a1769` | 先鎖新 session 再切換（避免使用者訊息搶先）、切換成功後才清舊 session、清完 `Save()`、失敗時刪掉旁支 session | xreview 審查查證後採納的修正 |
 
+### 分支 `local/attach-fix`（2026-12-07 併入 `local/rich-up18`，PR #4 → `f36f343e`）
+
+| commit | 內容 | 原因 |
+| :-- | :-- | :-- |
+| `1e156c8f` | `core/engine.go` `appendAskQuestionAttachments`：AskUserQuestion 等待中收到檔案／圖片，存到 `<work_dir>/.cc-connect/attachments/<msg_id>/` 並把路徑附進答案，只有檔案也算作答；`platform/telegram/telegram_reply.go` `attachReplyMedia`：回覆帶 document／photo 的訊息時下載被引用的檔（只限同一使用者或 bot 自己送的，仿上游飛書 #1560），失敗在 context 註明、錯誤只進 log 並遮 token | 12-06 選項題等待中傳 `ep123.md`，說明文字被當答案、檔案被丟掉；回覆引用的檔 agent 只看得到檔名 |
+
+部署：`~/.cc-connect/deploy/cc-connect.up18attach-1e156c8f`，計畫檔 `cc-connect.attach.plan.sh`。log 關鍵字：`AskUserQuestion: attachments attached to answer`、`telegram: quoted document attached`／`quoted photo attached`。
+
 ---
 
 ## 1. 前置（需要 sudo 的只有這段）
