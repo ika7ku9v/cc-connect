@@ -3795,13 +3795,20 @@ found:
 		// receipts or read-notifications as zero-length messages, and they must
 		// not be accepted as answers — otherwise the tool gets empty answers
 		// within ~500ms before the user has a chance to respond (#1086).
-		if strings.TrimSpace(content) == "" {
+		hasAttachments := len(msg.Files) > 0 || len(msg.Images) > 0
+		if strings.TrimSpace(content) == "" && !hasAttachments {
 			return false
 		}
 
 		curIdx := pending.CurrentQuestion
 		q := pending.Questions[curIdx]
-		answer := e.resolveAskQuestionAnswer(q, content)
+		answer := ""
+		if strings.TrimSpace(content) != "" {
+			answer = e.resolveAskQuestionAnswer(q, content)
+		}
+		if hasAttachments {
+			answer = e.appendAskQuestionAttachments(state, msg, answer)
+		}
 
 		if pending.Answers == nil {
 			pending.Answers = make(map[int]string)
@@ -3888,6 +3895,50 @@ found:
 	pending.resolve()
 
 	return true
+}
+
+// appendAskQuestionAttachments saves files and images that arrived while an
+// AskUserQuestion was pending and appends their paths to the answer. Without
+// this the answer would carry only the caption and the attachment bytes
+// would be dropped, because the normal path that saves attachments (the
+// agent session's Send) is bypassed for question answers.
+func (e *Engine) appendAskQuestionAttachments(state *interactiveState, msg *Message, answer string) string {
+	state.mu.Lock()
+	agent := state.agent
+	state.mu.Unlock()
+	if agent == nil {
+		agent = e.agent
+	}
+	workDir := e.commandWorkDir(agent, msg)
+
+	var saved []string
+	if len(msg.Images) > 0 {
+		imgs := make([]FileAttachment, len(msg.Images))
+		for i, img := range msg.Images {
+			name := img.FileName
+			if name == "" {
+				name = fmt.Sprintf("image_%d%s", i, ExtFromMime(img.MimeType))
+			}
+			imgs[i] = FileAttachment{MimeType: img.MimeType, Data: img.Data, FileName: name}
+		}
+		paths := SaveFilesToDisk(workDir, msg.MessageID, imgs)
+		if len(paths) != len(imgs) {
+			slog.Warn("AskUserQuestion: some images could not be saved", "saved", len(paths), "received", len(imgs))
+		}
+		answer = AppendImageRefs(answer, paths)
+		saved = append(saved, paths...)
+	}
+	if len(msg.Files) > 0 {
+		paths := SaveFilesToDisk(workDir, msg.MessageID, msg.Files)
+		if len(paths) != len(msg.Files) {
+			slog.Warn("AskUserQuestion: some files could not be saved", "saved", len(paths), "received", len(msg.Files))
+		}
+		answer = AppendFileRefs(answer, paths)
+		saved = append(saved, paths...)
+	}
+	slog.Info("AskUserQuestion: attachments attached to answer",
+		"session", msg.SessionKey, "files", len(msg.Files), "images", len(msg.Images), "paths", saved)
+	return answer
 }
 
 // lookupPending returns the interactive state and its pending permission for
