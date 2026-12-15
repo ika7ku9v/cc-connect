@@ -5197,6 +5197,25 @@ func buildCardContent(thinking string, tools []cardToolEntry, answer string) str
 // one unsolicited turn.
 const unsolicitedBlockSep = "\n\n"
 
+// unsolicitedTurnText builds the reply for an unsolicited turn from all text
+// blocks plus the EventResult content. The result is appended as a final block
+// unless the last text block already carries it (Claude Code repeats the final
+// block in result); with no text blocks at all, the result alone is used.
+func unsolicitedTurnText(textParts []string, result string) string {
+	text := strings.TrimSuffix(strings.Join(textParts, ""), unsolicitedBlockSep)
+	if strings.TrimSpace(text) == "" {
+		return result
+	}
+	last := text
+	if i := strings.LastIndex(text, unsolicitedBlockSep); i >= 0 {
+		last = text[i+len(unsolicitedBlockSep):]
+	}
+	if strings.TrimSpace(result) != "" && strings.TrimSpace(last) != strings.TrimSpace(result) {
+		text += unsolicitedBlockSep + result
+	}
+	return text
+}
+
 // unsolicitedReaderStopTimeout bounds how long stopUnsolicitedReader waits
 // for the reader goroutine to exit. The reader is structured so its iterations
 // are short (blocking adapter calls like RespondPermission are offloaded), so
@@ -5464,10 +5483,7 @@ func (e *Engine) runUnsolicitedReader(ctx context.Context, cancel context.Cancel
 				// Relay every text block of the turn. EventResult.Content may hold
 				// only the final block (Claude Code's result field), so earlier
 				// blocks — written before tool calls — would otherwise be dropped.
-				fullResponse := strings.TrimSpace(strings.Join(textParts, ""))
-				if fullResponse == "" {
-					fullResponse = event.Content
-				}
+				fullResponse := unsolicitedTurnText(textParts, event.Content)
 
 				if fullResponse != "" {
 					for _, chunk := range SplitMessageCodeFenceAware(fullResponse, maxPlatformMessageLen) {

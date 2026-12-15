@@ -14949,6 +14949,26 @@ func TestUnsolicitedReader_RelaysAllTextBlocks(t *testing.T) {
 	}
 }
 
+func TestUnsolicitedTurnText(t *testing.T) {
+	cases := []struct {
+		name   string
+		parts  []string
+		result string
+		want   string
+	}{
+		{"result only", nil, "R", "R"},
+		{"final block repeated in result", []string{"A", unsolicitedBlockSep, "B"}, "B", "A\n\nB"},
+		{"tool then result with no trailing text", []string{"A", unsolicitedBlockSep}, "R", "A\n\nR"},
+		{"keeps surrounding whitespace of text", []string{"  A\n"}, "", "  A\n"},
+		{"empty text falls back to result", []string{"  "}, "R", "R"},
+	}
+	for _, c := range cases {
+		if got := unsolicitedTurnText(c.parts, c.result); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
 // TestUnsolicitedReader_ResetsIdleCloseOnEventResult verifies the P1-C P1-1
 // fix: an unsolicited EventResult must re-arm the per-session idle close
 // timer. Before the fix, the idle timer was only scheduled at the end of
