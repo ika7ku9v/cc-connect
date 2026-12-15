@@ -5193,6 +5193,10 @@ func buildCardContent(thinking string, tools []cardToolEntry, answer string) str
 	return sb.String()
 }
 
+// unsolicitedBlockSep separates text blocks that a tool call split apart within
+// one unsolicited turn.
+const unsolicitedBlockSep = "\n\n"
+
 // unsolicitedReaderStopTimeout bounds how long stopUnsolicitedReader waits
 // for the reader goroutine to exit. The reader is structured so its iterations
 // are short (blocking adapter calls like RespondPermission are offloaded), so
@@ -5440,6 +5444,10 @@ func (e *Engine) runUnsolicitedReader(ctx context.Context, cancel context.Cancel
 				if event.ToolName != "" {
 					toolsUsed = append(toolsUsed, event.ToolName)
 				}
+				// A tool call ends a text block: keep blocks on either side apart.
+				if n := len(textParts); n > 0 && textParts[n-1] != unsolicitedBlockSep {
+					textParts = append(textParts, unsolicitedBlockSep)
+				}
 				slog.Debug("unsolicited tool use",
 					"session", sessionKey,
 					"tool", event.ToolName)
@@ -5453,9 +5461,12 @@ func (e *Engine) runUnsolicitedReader(ctx context.Context, cancel context.Cancel
 				e.relayModelSwitch(p, replyCtx, sessionKey, event.ModelSwitch)
 
 			case EventResult:
-				fullResponse := event.Content
-				if fullResponse == "" && len(textParts) > 0 {
-					fullResponse = strings.Join(textParts, "")
+				// Relay every text block of the turn. EventResult.Content may hold
+				// only the final block (Claude Code's result field), so earlier
+				// blocks — written before tool calls — would otherwise be dropped.
+				fullResponse := strings.TrimSpace(strings.Join(textParts, ""))
+				if fullResponse == "" {
+					fullResponse = event.Content
 				}
 
 				if fullResponse != "" {
