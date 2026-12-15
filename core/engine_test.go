@@ -14910,6 +14910,65 @@ func TestUnsolicitedReader_RelaysEventResult(t *testing.T) {
 	}
 }
 
+// TestUnsolicitedReader_RelaysAllTextBlocks: a background-woken turn that writes
+// text, calls a tool, then writes more text must relay every text block, not only
+// EventResult.Content (Claude Code's result field holds only the final block).
+func TestUnsolicitedReader_RelaysAllTextBlocks(t *testing.T) {
+	p := &stubPlatformEngine{n: "test"}
+	sess := newControllableSession("unsol-all-text")
+	e := NewEngine("test", &stubAgent{}, []Platform{p}, "", LangEnglish)
+	defer e.Stop()
+
+	sessions := e.sessions
+	session := sessions.GetOrCreateActive("test:ch1:u1")
+	state := &interactiveState{agentSession: sess, platform: p, replyCtx: "ctx"}
+	iKey := "test:ch1:u1"
+	e.interactiveMu.Lock()
+	e.interactiveStates[iKey] = state
+	e.interactiveMu.Unlock()
+
+	e.startUnsolicitedReader(state, session, sessions, iKey, "")
+	defer e.stopUnsolicitedReader(state)
+
+	sess.events <- Event{Type: EventText, Content: "REPORT-PART-ONE"}
+	sess.events <- Event{Type: EventToolUse, ToolName: "Bash"}
+	sess.events <- Event{Type: EventToolResult}
+	sess.events <- Event{Type: EventText, Content: "FINAL-PART-TWO"}
+	sess.events <- Event{Type: EventResult, Content: "FINAL-PART-TWO", Done: true}
+
+	sent := waitForPlatformSend(p, 1, 5*time.Second)
+	all := strings.Join(sent, "\n")
+	if !strings.Contains(all, "REPORT-PART-ONE") {
+		t.Errorf("text before the tool call was dropped; sent %q", sent)
+	}
+	if n := strings.Count(all, "FINAL-PART-TWO"); n != 1 {
+		t.Errorf("final block should be sent exactly once, got %d; sent %q", n, sent)
+	}
+	if strings.Contains(all, "REPORT-PART-ONEFINAL-PART-TWO") {
+		t.Errorf("blocks separated by a tool call should not be glued together; sent %q", sent)
+	}
+}
+
+func TestUnsolicitedTurnText(t *testing.T) {
+	cases := []struct {
+		name   string
+		parts  []string
+		result string
+		want   string
+	}{
+		{"result only", nil, "R", "R"},
+		{"final block repeated in result", []string{"A", unsolicitedBlockSep, "B"}, "B", "A\n\nB"},
+		{"tool then result with no trailing text", []string{"A", unsolicitedBlockSep}, "R", "A\n\nR"},
+		{"keeps surrounding whitespace of text", []string{"  A\n"}, "", "  A\n"},
+		{"empty text falls back to result", []string{"  "}, "R", "R"},
+	}
+	for _, c := range cases {
+		if got := unsolicitedTurnText(c.parts, c.result); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
 // TestUnsolicitedReader_ResetsIdleCloseOnEventResult verifies the P1-C P1-1
 // fix: an unsolicited EventResult must re-arm the per-session idle close
 // timer. Before the fix, the idle timer was only scheduled at the end of

@@ -69,6 +69,15 @@
 
 部署：`~/.cc-connect/deploy/cc-connect.up18attach-1e156c8f`，計畫檔 `cc-connect.attach.plan.sh`。log 關鍵字：`AskUserQuestion: attachments attached to answer`、`telegram: quoted document attached`／`quoted photo attached`。
 
+### 分支 `fix/unsolicited-full-text`（2026-12-15 併入 `local/rich-up18`）
+
+| commit | 內容 | 原因 |
+| :-- | :-- | :-- |
+| `c6da75d0` | `core/engine.go` 背景任務叫醒的回合（unsolicited）累積所有 `EventText`，工具呼叫處插 `\n\n`，不再只送 `EventResult.Content` | Claude stream-json 的 `result` 只有最後一段文字；Stop hook 續寫一句後，TG 只收到那一句（12-15 三次背景回合只送出 120～271 bytes） |
+| `694e9c71` | `unsolicitedTurnText()`：最後一個工具呼叫後沒有文字時補上 result；不 Trim 內容 | xreview 審查 Major 2 項 |
+
+部署：`~/.cc-connect/cc-connect.new` → `~/.local/bin/cc-connect`，計畫檔 `/tmp/cc-connect-unsol.plan.sh`。log 驗收：`unsolicited turn complete response_len` 應等於整輪所有文字段落的位元組和（12-15 實測 343＝72＋2＋269）。
+
 ---
 
 ## 1. 前置（需要 sudo 的只有這段）

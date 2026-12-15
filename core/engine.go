@@ -5193,6 +5193,29 @@ func buildCardContent(thinking string, tools []cardToolEntry, answer string) str
 	return sb.String()
 }
 
+// unsolicitedBlockSep separates text blocks that a tool call split apart within
+// one unsolicited turn.
+const unsolicitedBlockSep = "\n\n"
+
+// unsolicitedTurnText builds the reply for an unsolicited turn from all text
+// blocks plus the EventResult content. The result is appended as a final block
+// unless the last text block already carries it (Claude Code repeats the final
+// block in result); with no text blocks at all, the result alone is used.
+func unsolicitedTurnText(textParts []string, result string) string {
+	text := strings.TrimSuffix(strings.Join(textParts, ""), unsolicitedBlockSep)
+	if strings.TrimSpace(text) == "" {
+		return result
+	}
+	last := text
+	if i := strings.LastIndex(text, unsolicitedBlockSep); i >= 0 {
+		last = text[i+len(unsolicitedBlockSep):]
+	}
+	if strings.TrimSpace(result) != "" && strings.TrimSpace(last) != strings.TrimSpace(result) {
+		text += unsolicitedBlockSep + result
+	}
+	return text
+}
+
 // unsolicitedReaderStopTimeout bounds how long stopUnsolicitedReader waits
 // for the reader goroutine to exit. The reader is structured so its iterations
 // are short (blocking adapter calls like RespondPermission are offloaded), so
@@ -5440,6 +5463,10 @@ func (e *Engine) runUnsolicitedReader(ctx context.Context, cancel context.Cancel
 				if event.ToolName != "" {
 					toolsUsed = append(toolsUsed, event.ToolName)
 				}
+				// A tool call ends a text block: keep blocks on either side apart.
+				if n := len(textParts); n > 0 && textParts[n-1] != unsolicitedBlockSep {
+					textParts = append(textParts, unsolicitedBlockSep)
+				}
 				slog.Debug("unsolicited tool use",
 					"session", sessionKey,
 					"tool", event.ToolName)
@@ -5453,10 +5480,10 @@ func (e *Engine) runUnsolicitedReader(ctx context.Context, cancel context.Cancel
 				e.relayModelSwitch(p, replyCtx, sessionKey, event.ModelSwitch)
 
 			case EventResult:
-				fullResponse := event.Content
-				if fullResponse == "" && len(textParts) > 0 {
-					fullResponse = strings.Join(textParts, "")
-				}
+				// Relay every text block of the turn. EventResult.Content may hold
+				// only the final block (Claude Code's result field), so earlier
+				// blocks — written before tool calls — would otherwise be dropped.
+				fullResponse := unsolicitedTurnText(textParts, event.Content)
 
 				if fullResponse != "" {
 					for _, chunk := range SplitMessageCodeFenceAware(fullResponse, maxPlatformMessageLen) {
